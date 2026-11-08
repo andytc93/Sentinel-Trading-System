@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -66,8 +67,11 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     summary = []
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     for fee_bps in FEE_LEVELS:
-        run_id = f"bh-demo-{int(fee_bps)}bps"
+        # One run id per invocation so repeated demos append rather than
+        # overwrite, and the row count printed below belongs to this run alone.
+        run_id = f"bh-demo-{int(fee_bps)}bps-{stamp}"
         config = EngineConfig(
             initial_equity=INITIAL_EQUITY, taker_fee_bps=fee_bps, slippage_bps=SLIPPAGE_BPS
         )
@@ -106,9 +110,8 @@ def main(argv: list[str] | None = None) -> int:
             "entry_time": entry["ts"] if entry else None,
             "entry_price": entry["price"] if entry else None,
             "entry_qty": entry["qty"] if entry else None,
-            "entry_notional": entry["notional"] if entry else None,
+            "entry_notional": round(entry["qty"] * entry["price"], 8) if entry else None,
             "entry_fee": entry["fee"] if entry else None,
-            "entry_slippage_cost": entry["slippage_cost"] if entry else None,
             "final_equity": result.full.final_equity,
             "total_return_pct": result.full.total_return_pct,
             "max_drawdown_pct": result.full.max_drawdown_pct,
@@ -124,8 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"  fills executed : {len(result.trades)} (buys {len(buys)}, sells {len(sells)})")
             print(f"  entry          : {entry['ts']}  price {entry['price']:.2f}  "
-                  f"qty {entry['qty']:.8f}  notional {entry['notional']:.2f}")
-            print(f"  entry fee      : {entry['fee']:.4f}   slippage cost {entry['slippage_cost']:.4f}")
+                  f"qty {entry['qty']:.8f}  notional {entry['qty'] * entry['price']:.2f}")
+            print(f"  entry fee      : {entry['fee']:.4f}")
             print(f"  final equity   : {result.full.final_equity:.2f} "
                   f"(start {INITIAL_EQUITY:.2f})")
             print(f"  total return   : {result.full.total_return_pct:.4f} %  "
@@ -136,10 +139,16 @@ def main(argv: list[str] | None = None) -> int:
         print()
 
     # Records actually in the database, not just in this process.
-    print("=== database rows written ===")
-    for row in summary:
-        status = repo.status(row["run_id"])
-        print(f"  {row['run_id']:<18} backtest_results={status['counts']['backtest_results']}")
+    print("=== database rows written (this run only) ===")
+    from sqlalchemy import text
+
+    with engine.connect() as connection:
+        for row in summary:
+            count = connection.execute(
+                text("select count(*) from backtest_results where run_id = :run_id"),
+                {"run_id": row["run_id"]},
+            ).scalar_one()
+            print(f"  {row['run_id']:<34} backtest_results rows={count}")
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
