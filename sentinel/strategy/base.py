@@ -15,7 +15,13 @@ from ..errors import ReasoningError
 
 
 class Side(str, Enum):
-    """Order sides supported in paper spot trading.
+    """Signal sides.
+
+    ``HOLD`` is *not* an order side — it means "keep whatever you have and do
+    nothing". It exists because expressing "stay long" as ``FLAT`` was a real
+    defect: both engines read ``FLAT`` as "exit now", so a strategy that wanted
+    to sit still bought and sold on every bar and its results were pure trading
+    cost. ``HOLD`` never produces an ``OrderIntent`` in either engine.
 
     Short selling is intentionally absent: this build has no leverage and no
     margin, and ``MAX_SHORTS`` in the risk gate only ever sees LONG/FLAT.
@@ -23,6 +29,7 @@ class Side(str, Enum):
 
     LONG = "LONG"
     FLAT = "FLAT"
+    HOLD = "HOLD"
 
 
 @dataclass(frozen=True)
@@ -41,10 +48,16 @@ class Signal:
     strategy: str
     bar_time: datetime | None = None
 
+    @property
+    def hold(self) -> bool:
+        """True when this signal asks for no action at all (keep the position)."""
+        return self.side is Side.HOLD
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "symbol": self.symbol,
             "side": self.side.value,
+            "hold": self.hold,
             "confidence": round(self.confidence, 6),
             "entry_reference": self.entry_reference,
             "stop": self.stop,

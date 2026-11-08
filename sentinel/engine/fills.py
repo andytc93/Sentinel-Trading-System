@@ -88,6 +88,37 @@ class FillModel:
     def fee(self, notional: float) -> float:
         return _round(abs(notional) * self.config.taker_fee_bps / BPS)
 
+    def affordable_qty(self, cash: float, reference_price: float, reserve_fraction: float = 0.0) -> float:
+        """Largest quantity whose *total* cash cost fits inside ``cash``.
+
+        Total cost of a simulated market buy is ``qty * fill_price + fee`` where
+        ``fill_price = reference * (1 + slippage)`` and the fee is charged on
+        that notional. Sizing naively as ``cash / reference_price`` therefore
+        asks for more money than the account has — the portfolio then refuses
+        the fill with ``OrderError: insufficient cash`` and a full-equity
+        benchmark records nothing at all. This solves
+
+            qty * price * (1 + slippage) * (1 + fee_rate) <= cash * (1 - reserve)
+
+        and floors to 8 decimals, so the cost is always within budget by
+        construction. Deterministic: same inputs, same quantity.
+        """
+        if not (cash > 0) or not (reference_price > 0):
+            return 0.0
+        if not 0.0 <= reserve_fraction < 1.0:
+            raise ValueError(f"reserve_fraction must be within [0, 1), got {reserve_fraction}")
+        buy_price = self.market_price("BUY", reference_price)
+        unit_cost = buy_price * (1.0 + self.config.taker_fee_bps / BPS)
+        budget = cash * (1.0 - reserve_fraction)
+        qty = budget / unit_cost
+        qty = _round(qty)  # 8 dp, never rounded up by more than 5e-9
+        if qty <= 0:
+            return 0.0
+        # Guard the rounding: shave until the cost genuinely fits.
+        while qty > 0 and qty * buy_price + self.fee(qty * buy_price) > cash:
+            qty = _round(qty - 1e-8)
+        return max(qty, 0.0)
+
     def stop_price(
         self,
         side: str,

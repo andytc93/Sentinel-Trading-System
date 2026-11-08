@@ -13,6 +13,7 @@ from sentinel.data.base import Candle, OHLCV
 from sentinel.engine.backtest import Backtester, time_split_index
 from sentinel.engine.paper import EngineConfig
 from sentinel.risk import RiskConfig, RiskGate
+from sentinel.strategy.base import Side, Signal, Strategy, StrategyContext
 from sentinel.strategy.trend_momentum import TrendMomentumStrategy
 
 UTC = timezone.utc
@@ -69,6 +70,67 @@ def collapse_after_rally() -> OHLCV:
     return OHLCV(symbol="BTC-USD", granularity=3600, candles=candles, source="synthetic")
 
 
+def oscillating_market(n: int = 600) -> OHLCV:
+    """A market that genuinely waves: the trend flips, so entries and exits occur.
+
+    ``rising_market`` is monotonic, and with ``Side.HOLD`` honoured the reference
+    strategy correctly buys once and sits still on it. Anything that wants to
+    observe round trips needs a series with real reversals.
+    """
+    return make_candles(n=n, start_price=100.0, drift=0.002, amplitude=0.02)
+
+
+def choppy_market(n: int = 600) -> OHLCV:
+    """No drift, large swings: trades lose, so equity draws down and re-entries trip limits."""
+    return make_candles(n=n, start_price=100.0, drift=0.0, amplitude=0.05)
+
+
+class LongOnceWithStop(Strategy):
+    """Enter once with a fixed stop, then hold. Only the stop can close it.
+
+    Used to test the stop path in isolation: the reference strategy exits on its
+    own trend flip long before a stop would be reached, and re-enters after
+    every exit, which makes a stop assertion depend on churn rather than on the
+    stop mechanism itself.
+    """
+
+    name = "long_once_with_stop"
+
+    def __init__(self, stop_fraction: float = 0.10) -> None:
+        self.stop_fraction = float(stop_fraction)
+        self.entered = False
+
+    @property
+    def warmup_bars(self) -> int:
+        return 1
+
+    def generate_signal(self, context: StrategyContext) -> Signal:
+        close = float(context.row["close"])
+        bar_time = context.frame.index[context.index].to_pydatetime()
+        now = context.now or datetime.now(UTC)
+        if context.position_qty > 1e-12:
+            return Signal(
+                symbol=context.symbol, side=Side.HOLD, confidence=0.0, entry_reference=close,
+                stop=None, take_profit=None, indicators={"close": close},
+                rationale="holding: the stop is live", timestamp=now, strategy=self.name,
+                bar_time=bar_time,
+            )
+        if self.entered:
+            return Signal(
+                symbol=context.symbol, side=Side.HOLD, confidence=0.0, entry_reference=close,
+                stop=None, take_profit=None, indicators={"close": close},
+                rationale="stopped out already; no re-entry in this test", timestamp=now,
+                strategy=self.name, bar_time=bar_time,
+            )
+        self.entered = True
+        return Signal(
+            symbol=context.symbol, side=Side.LONG, confidence=1.0, entry_reference=close,
+            stop=close * (1.0 - self.stop_fraction), take_profit=None,
+            indicators={"close": close}, rationale="single entry with a stop", timestamp=now,
+            strategy=self.name, bar_time=bar_time,
+        )
+
+
 # ------------------------------------------------------------------- split
 def test_time_split_index_is_time_based_and_deterministic():
     assert time_split_index(100, 0.7) == 70
@@ -111,10 +173,31 @@ def test_metrics_are_finite_and_consistent():
 
 
 def test_rising_market_produces_trades_and_friction_is_charged():
-    result = run_backtest(rising_market(n=600))
-    assert result.full.trade_count >= 1, "an up-trending series should trigger at least one round trip"
+    """A *waving* market makes the trend flip, so entries and exits both happen.
+
+    Note what changed with the ``Side.HOLD`` fix: on a monotonic rise the
+    reference strategy now buys once and then *holds* (one trade, zero round
+    trips, fees = the single entry fee). It used to exit every bar because
+    "stay long" was expressed as ``FLAT``, which produced hundreds of round
+    trips whose cost was mistaken for a strategy result. The old version of this
+    test asserted that churn, so it was measuring the defect. A market that
+    genuinely oscillates is the honest way to exercise entries and exits.
+    """
+    result = run_backtest(oscillating_market(n=600))
+    assert result.full.trade_count >= 1, "an oscillating series should trigger round trips"
     assert result.full.fees_paid > 0.0
     assert len(result.trades) >= 2  # at least a buy and a sell
+
+
+def test_monotonic_uptrend_is_bought_once_and_held():
+    """The HOLD regression: a steady rise must not be bought and sold per bar."""
+    result = run_backtest(rising_market(n=600))
+    buys = [t for t in result.trades if t["side"] == "BUY"]
+    sells = [t for t in result.trades if t["side"] == "SELL"]
+    assert len(buys) == 1, f"expected a single entry, got {len(buys)}"
+    assert sells == [], "the position should still be open at the end of the run"
+    assert result.full.trade_count == 0  # nothing was closed
+    assert result.full.fees_paid == pytest.approx(buys[0]["fee"])
 
 
 def test_risk_gate_blocks_entries_in_backtest_too():
@@ -125,18 +208,26 @@ def test_risk_gate_blocks_entries_in_backtest_too():
 
 def test_portfolio_health_limits_are_enforced_in_backtest():
     result = run_backtest(
-        rising_market(n=600),
+        choppy_market(n=600),
         risk_gate=make_gate(max_drawdown_pct=0.5, daily_loss_limit_pct=0.5),
     )
     assert result.rejections, "tight portfolio limits should refuse at least one entry"
+    assert "MAX_DRAWDOWN_EXCEEDED" in result.rejections
 
 
 def test_stop_loss_is_simulated_intrabar():
-    result = run_backtest(collapse_after_rally())
+    """The stop path, isolated: enter once, then only the stop can close it.
+
+    The reference strategy would exit on its own trend flip long before a stop
+    was reached, so this uses a strategy that enters once and then holds — which
+    also exercises ``Side.HOLD`` keeping the position open while the stop is live.
+    """
+    result = run_backtest(collapse_after_rally(), strat=LongOnceWithStop(stop_fraction=0.10))
     stops = [t for t in result.trades if t.get("kind") == "stop"]
     assert stops, "the collapse should have triggered a stop-loss exit"
     assert stops[0]["side"] == "SELL"
     assert result.full.trade_count >= 1
+    assert [t for t in result.trades if t["side"] == "BUY"], "the stop needs a position to close"
 
 
 def test_backtest_is_deterministic():

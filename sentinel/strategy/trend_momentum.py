@@ -210,7 +210,7 @@ class TrendMomentumStrategy(Strategy):
             )
 
         return self._signal(
-            context, Side.FLAT, 0.0, close, None, None, indicators,
+            context, Side.HOLD, 0.0, close, None, None, indicators,
             (
                 f"Holding long: EMA{self.ema_fast} still above EMA{self.ema_slow} "
                 f"and RSI{self.rsi_period} {rsi_value:.1f} above exit threshold {self.rsi_exit_max:.0f}. "

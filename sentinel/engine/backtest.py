@@ -79,13 +79,18 @@ class BacktestResult:
     equity_curve: list[dict[str, Any]] = field(default_factory=list)
     trades: list[dict[str, Any]] = field(default_factory=list)
     rejections: dict[str, int] = field(default_factory=dict)
+    split_time: datetime | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "symbol": self.symbol,
             "granularity": self.granularity,
             "split_fraction": self.split_fraction,
+            # ``split_index`` indexes the *prepared frame* this run walked, not
+            # the caller's candle list (indicator warm-up rows are dropped). Slice
+            # by ``split_time`` to stay in the caller's coordinate space.
             "split_index": self.split_index,
+            "split_time": self.split_time.isoformat() if self.split_time else None,
             "in_sample": self.in_sample.as_dict(),
             "out_of_sample": self.out_of_sample.as_dict(),
             "full": self.full.as_dict(),
@@ -135,7 +140,12 @@ class Backtester:
             frame = self.strategy.prepare_with_params(frame, ohlcv.granularity)  # type: ignore[attr-defined]
         else:
             frame = self.strategy.prepare(frame, ohlcv.granularity)
-        frame = frame.dropna(subset=["ema_fast", "ema_slow", "rsi", "atr"])
+        # Indicator warm-up is only meaningful for strategies that *have*
+        # indicators. A benchmark such as buy-and-hold adds no columns and must
+        # not be silently trimmed (or crashed) by an indicator-shaped rule.
+        indicator_columns = [c for c in ("ema_fast", "ema_slow", "rsi", "atr") if c in frame.columns]
+        if indicator_columns:
+            frame = frame.dropna(subset=indicator_columns)
         if len(frame) < 30:
             raise ValueError(f"not enough bars after warm-up to backtest ({len(frame)})")
 
@@ -188,9 +198,22 @@ class Backtester:
             context = StrategyContext(symbol=symbol, frame=frame, index=i, position_qty=held, now=bar_time)
             signal = self.strategy.generate_signal(context)
 
-            if signal.side is Side.LONG and held <= 1e-12:
+            # HOLD is an explicit "keep what you have, do nothing". It creates no
+            # intent, so no order and no fill: a strategy that wants to sit still
+            # must not pay two sets of fees per bar. FLAT only ever means exit.
+            if signal.side is Side.HOLD:
+                intent = None
+            elif signal.side is Side.LONG and held <= 1e-12:
+                # A full-equity entry (``all_in``) is sized from cash *after*
+                # slippage and fee, because a naive equity/price buy cannot pay
+                # its own costs and the portfolio would refuse the fill.
+                entry_qty = (
+                    self.fill_model.affordable_qty(portfolio.cash, close)
+                    if getattr(self.strategy, "all_in", False)
+                    else 0.0  # 0.0 asks the risk gate to size the order
+                )
                 intent = OrderIntent(
-                    symbol=symbol, side="LONG", qty=0.0, price=close,
+                    symbol=symbol, side="LONG", qty=entry_qty, price=close,
                     stop=signal.stop, take_profit=signal.take_profit,
                     client_order_id=f"bt-{symbol}-{i}-LONG", order_type="market",
                 )
@@ -276,6 +299,7 @@ class Backtester:
             equity_curve=curve,
             trades=trade_events,
             rejections=rejections,
+            split_time=split_time,
         )
         log_event(self.logger, "backtest_complete", run_id=self.run_id, **result.as_dict())
         return result

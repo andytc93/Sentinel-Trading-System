@@ -232,6 +232,16 @@ class PaperTradingEngine:
         )
 
         held = self.portfolio.open_qty(symbol)
+        if signal.side is Side.HOLD:
+            # Explicit "keep the position, do nothing". No intent is built, so
+            # no order exists and nothing is charged. (Reading HOLD as an exit
+            # is the defect that made a passive strategy trade every bar.)
+            return CycleResult(
+                symbol=symbol, status="no_signal", signal=signal,
+                message="strategy signalled hold: keeping the current position",
+                equity=self.portfolio.equity(self._marks),
+            )
+
         if signal.side is Side.FLAT and held <= 1e-12:
             return CycleResult(
                 symbol=symbol, status="no_signal", signal=signal,
@@ -240,10 +250,17 @@ class PaperTradingEngine:
             )
 
         if signal.side is Side.LONG:
+            # A full-equity strategy (``all_in``) is sized from cash after fee
+            # and slippage; 0.0 otherwise asks the risk gate to size the order.
+            entry_qty = (
+                self.fill_model.affordable_qty(self.portfolio.cash, mark)
+                if getattr(self.strategy, "all_in", False)
+                else 0.0
+            )
             intent = OrderIntent(
                 symbol=symbol,
                 side="LONG",
-                qty=0.0,  # gate sizes it
+                qty=entry_qty,
                 price=mark,
                 stop=signal.stop,
                 take_profit=signal.take_profit,
