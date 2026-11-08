@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinel-trading"
+version = "0.1.0"
+description = "Sentinel Trading Systems — local-first, paper-trading-only crypto research engine"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy",
+  "pandas",
+  "pyyaml",
+  "sqlalchemy>=2.0",
+  "requests",
+  "fastapi",
+  "uvicorn",
+  "jinja2",
+  "psycopg[binary]; extra == 'postgres'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pydantic", "httpx"]
+postgres = ["psycopg[binary]"]
+
+[project.scripts]
+sentinel = "sentinel.cli:main"
+
+[tool.setuptools.package-data]
+"sentinel.web" = ["templates/*.html"]
+
+[tool.setuptools.packages.find]
+include = ["sentinel*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "live: hits the real Coinbase public API (no keys, read-only)",
+]
+filterwarnings = [
+  "ignore::DeprecationWarning",
+]

@@ -1,0 +1,48 @@
+# Sentinel Trading Systems — global settings.
+#
+# trading_mode is enforced in code (sentinel/safety.py): the ONLY permitted
+# value is "paper". Setting anything else aborts the process before any data is
+# read. There is no live execution code in this repository.
+
+trading_mode: paper
+
+# Spot pairs. Coinbase Exchange product ids (public data, no keys).
+symbols:
+  - BTC-USD
+  - ETH-USD
+
+# Bar size in seconds. Coinbase allows: 60, 300, 900, 3600, 21600, 86400.
+granularity: 3600
+
+# How many candles to request per fetch (Coinbase paginates internally at 300).
+candles_per_fetch: 300
+
+# Data hygiene. max_data_age_seconds is the staleness budget for the newest bar:
+# with hourly bars, two missed hours means we stand down.
+max_data_age_seconds: 7200
+min_candles: 60
+gap_tolerance_fraction: 0.02
+max_missing_candles: 2
+max_bar_move_pct: 35.0
+
+# Storage. SQLite works out of the box here; on the owner's workstation set
+# DATABASE_URL to the existing Postgres instance instead (see .env.example).
+database_url: "sqlite:////srv/sentinel-trading/sentinel.db"
+
+# Paper account.
+initial_equity: 10000.0
+
+# Live-ish loop cadence.
+cycle_seconds: 5.0
+paper_cycles: 3
+
+# Logging: JSON lines, one object per line, every line carries the run id.
+log_level: INFO
+log_file: "logs/sentinel.jsonl"
+
+# Backtesting.
+backtest:
+  # Time-based split: the first 70% of bars are in-sample, the last 30% are
+  # held out. Both are reported separately; the split is never shuffled.
+  split_fraction: 0.7
+  warmup_bars: 40

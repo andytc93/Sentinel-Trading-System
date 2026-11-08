@@ -1,0 +1,28 @@
+# Strategy parameters. There are no magic numbers in sentinel/strategy/*.py —
+# every threshold used to produce a signal comes from this file.
+
+strategy:
+  name: trend_momentum
+
+  # EMA crossover (trend).
+  ema_fast: 12
+  ema_slow: 26
+
+  # RSI (momentum confirmation / exhaustion filter).
+  rsi_period: 14
+  rsi_long_min: 55.0   # minimum RSI for a new long entry
+  rsi_exit_max: 45.0   # RSI at or below this exits an open long
+
+  # ATR (volatility-scaled stop and target).
+  atr_period: 14
+  atr_stop_mult: 2.0
+  atr_take_profit_mult: 3.0
+
+  # VWAP filter: entries require price above VWAP; 0 disables the filter.
+  vwap_window: 24
+
+  # Realized volatility is recorded on every signal for context (not a gate).
+  realized_vol_period: 24
+
+  # Signals below this deterministic confidence are recorded but stood down.
+  min_confidence: 0.5

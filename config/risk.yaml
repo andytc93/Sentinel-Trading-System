@@ -1,0 +1,47 @@
+# Sentinel risk limits — enforced in code by sentinel/risk/RiskGate, BEFORE an
+# order exists. Every limit below has its own unit test asserting the rejection
+# reason code. Nothing here is advisory.
+
+risk:
+  # Largest notional for a single entry, as a % of current equity.
+  max_position_pct_of_equity: 10.0
+
+  # Risk budget per trade: quantity is also capped so that entry-to-stop
+  # distance times size never exceeds this % of equity.
+  max_risk_per_trade_pct: 1.0
+
+  # Total notional across all open positions, as a % of equity.
+  max_gross_exposure_pct: 50.0
+
+  # Maximum number of concurrently open positions.
+  max_open_positions: 3
+
+  # Concentration cap for any single symbol, as a % of equity.
+  max_symbol_concentration_pct: 20.0
+
+  # Stand down for the rest of the day after this loss from the day's opening
+  # equity.
+  daily_loss_limit_pct: 5.0
+
+  # Hard stop: no new entries once equity is this far below its peak.
+  max_drawdown_pct: 20.0
+
+  # Duplicate-order guard: the same symbol+side may not be submitted twice
+  # inside this window.
+  duplicate_order_cooldown_seconds: 300
+
+  # Staleness budget applied to market data before a signal may be acted on.
+  max_data_age_seconds: 7200
+
+  # Smallest order we are willing to simulate (dust guard).
+  min_order_notional: 10.0
+
+  # When true, the kill switch also blocks exits. Default false: you must
+  # always be able to flatten a position.
+  kill_switch_blocks_exits: false
+
+# Simulated execution costs. Deliberately conservative: Coinbase taker fees on
+# small volume are well above 10 bps, and slippage is always adverse.
+fees:
+  taker_fee_bps: 40.0
+  slippage_bps: 10.0

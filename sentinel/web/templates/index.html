@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sentinel — read-only paper-trading dashboard</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: #0f1216; color: #e6edf3;
+           font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    h2 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .08em; color: #9fb3c8; }
+    .sub { color: #8296ab; margin-bottom: 18px; }
+    .banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 18px; font-size: 13px; }
+    .banner.ok { background: #10251a; border: 1px solid #1f6f3f; }
+    .banner.warn { background: #2a1f10; border: 1px solid #8a5a14; }
+    .banner.bad { background: #2a1414; border: 1px solid #8f2b2b; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+    section { background: #161b22; border: 1px solid #232c37; border-radius: 8px; padding: 14px 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #1d2530; vertical-align: top; }
+    th { color: #8296ab; font-weight: 600; }
+    .kv { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px solid #1d2530; }
+    .kv span:first-child { color: #8296ab; }
+    .neg { color: #ff8f8f; }
+    .pos { color: #7fe0a0; }
+    .pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid #38424f; }
+    .pill.on { background: #3a1414; border-color: #8f2b2b; color: #ffb3b3; }
+    .pill.off { background: #10251a; border-color: #1f6f3f; color: #a8e6bf; }
+    pre { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; color: #b6c4d2;
+          background: #0e1319; border: 1px solid #1d2530; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; }
+    .muted { color: #8296ab; }
+    .disc { font-size: 12px; color: #9fb3c8; background: #101822; border: 1px dashed #2c3a4a;
+            border-radius: 6px; padding: 8px 10px; margin-top: 8px; }
+    footer { margin-top: 20px; color: #6f8194; font-size: 12px; }
+    a { color: #79b8ff; }
+  </style>
+</head>
+<body>
+  {% set db = health.database or {} %}
+  {% set ks = health.kill_switch or {} %}
+  {% set risk_state = risk.state or {} %}
+  {% set blocks = risk.blocks or {} %}
+
+  <h1>Sentinel Trading Systems — read-only dashboard</h1>
+  <div class="sub">
+    Paper trading only · mode <strong>{{ health.trading_mode or 'paper' }}</strong> ·
+    generated {{ generated_at }}
+  </div>
+
+  {% if health.status == 'ok' %}
+    <div class="banner ok">Database reachable ({{ db.dialect }}), {{ health.counts.get('candles', 0) }} candles stored. No endpoint here can change anything: {{ read_only_message }}</div>
+  {% else %}
+    <div class="banner bad">Database not reachable{% if db.error %}: {{ db.error }}{% endif %} — showing an empty dashboard. {{ read_only_message }}</div>
+  {% endif %}
+
+  {% if ks.engaged %}
+    <div class="banner warn">Kill switch ENGAGED{% if ks.note %} — {{ ks.note }}{% endif %}. No new entries are accepted. Release it in the CLI: <code>python -m sentinel.cli kill-switch off</code></div>
+  {% endif %}
+
+  <div class="grid">
+    <section>
+      <h2>Health</h2>
+      <div class="kv"><span>status</span><span>{{ health.status or 'unknown' }}</span></div>
+      <div class="kv"><span>database</span><span>{{ 'reachable' if db.reachable else 'unreachable' }}</span></div>
+      <div class="kv"><span>dialect</span><span>{{ db.dialect or '—' }}</span></div>
+      <div class="kv"><span>url</span><span>{{ db.url or '—' }}</span></div>
+      <div class="kv"><span>trading mode</span><span>{{ health.trading_mode or 'paper' }}</span></div>
+      <div class="kv"><span>kill switch</span><span class="pill {{ 'on' if ks.engaged else 'off' }}">{{ 'ENGAGED' if ks.engaged else 'off' }}</span></div>
+      <div class="kv"><span>last run id</span><span>{{ health.last_run_id or '—' }}</span></div>
+      {% if health.newest_candle %}
+        <div class="kv"><span>newest candle</span><span>{{ health.newest_candle.symbol }} @ {{ health.newest_candle.time }}</span></div>
+        <div class="kv"><span>candle age</span><span>{{ health.newest_candle.age_seconds }}s</span></div>
+      {% else %}
+        <div class="kv"><span>newest candle</span><span>none stored</span></div>
+      {% endif %}
+      <div class="kv"><span>fees assumed</span><span>{{ fees.get('taker_fee_bps', '—') }} bps + {{ fees.get('slippage_bps', '—') }} bps slippage</span></div>
+    </section>
+
+    <section>
+      <h2>Risk state</h2>
+      <div class="kv"><span>equity</span><span>{{ risk_state.equity if risk_state.equity is not none else '—' }}</span></div>
+      <div class="kv"><span>peak equity</span><span>{{ risk_state.peak_equity if risk_state.peak_equity is not none else '—' }}</span></div>
+      <div class="kv"><span>drawdown</span><span>{{ risk_state.drawdown_pct if risk_state.drawdown_pct is not none else '—' }}%</span></div>
+      <div class="kv"><span>day P&amp;L</span><span>{{ risk_state.daily_pnl_pct if risk_state.daily_pnl_pct is not none else '—' }}%</span></div>
+      <div class="kv"><span>open positions</span><span>{{ risk_state.open_positions if risk_state.open_positions is not none else '—' }}</span></div>
+      <div class="kv"><span>gross exposure</span><span>{{ risk_state.gross_exposure if risk_state.gross_exposure is not none else '—' }}</span></div>
+      <div class="kv"><span>daily loss limit hit</span><span>{{ 'yes' if blocks.daily_loss_limit_hit else 'no' }}</span></div>
+      <div class="kv"><span>drawdown limit hit</span><span>{{ 'yes' if blocks.drawdown_limit_hit else 'no' }}</span></div>
+      <div class="kv"><span>max positions reached</span><span>{{ 'yes' if blocks.max_open_positions_reached else 'no' }}</span></div>
+      <div class="muted" style="margin-top:8px">Limits in force: {{ risk.limits or {} }}</div>
+    </section>
+
+    <section>
+      <h2>P&amp;L (paper)</h2>
+      {% set latest = pnl.latest %}
+      {% if latest %}
+        <div class="kv"><span>equity</span><span>{{ '%.2f'|format(latest.equity) }}</span></div>
+        <div class="kv"><span>cash</span><span>{{ '%.2f'|format(latest.cash) }}</span></div>
+        <div class="kv"><span>positions value</span><span>{{ '%.2f'|format(latest.positions_value) }}</span></div>
+        <div class="kv"><span>return since start</span><span class="{{ 'neg' if (pnl.total_return_pct or 0) < 0 else 'pos' }}">{{ pnl.total_return_pct }}%</span></div>
+        <div class="kv"><span>realized / unrealized</span><span>{{ '%.2f'|format(latest.realized_pnl) }} / {{ '%.2f'|format(latest.unrealized_pnl) }}</span></div>
+        <div class="kv"><span>fees paid (all fills)</span><span>{{ pnl.fees_paid }}</span></div>
+        <div class="kv"><span>slippage cost</span><span>{{ pnl.slippage_cost }}</span></div>
+        <div class="kv"><span>curve points</span><span>{{ pnl.curve_points }}</span></div>
+      {% else %}
+        <div class="muted">No equity snapshots stored yet.</div>
+      {% endif %}
+      <div class="disc">{{ pnl.note or '' }}</div>
+    </section>
+
+    <section>
+      <h2>Open positions</h2>
+      {% if positions.positions %}
+        <table>
+          <tr><th>symbol</th><th>qty</th><th>avg entry</th><th>mark</th><th>value</th><th>unrealized</th><th>open</th></tr>
+          {% for p in positions.positions %}
+            <tr>
+              <td>{{ p.symbol }}</td>
+              <td>{{ '%.8f'|format(p.qty) }}</td>
+              <td>{{ '%.2f'|format(p.avg_entry) }}</td>
+              <td>{{ '%.2f'|format(p.mark_price) }}</td>
+              <td>{{ '%.2f'|format(p.market_value) }}</td>
+              <td class="{{ 'neg' if p.unrealized_pnl < 0 else 'pos' }}">{{ '%.4f'|format(p.unrealized_pnl) }}</td>
+              <td>{{ 'yes' if p.is_open else 'no' }}</td>
+            </tr>
+          {% endfor %}
+        </table>
+      {% else %}
+        <div class="muted">No positions stored yet.</div>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>Recent signals</h2>
+      {% if signals.signals %}
+        <table>
+          <tr><th>ts</th><th>symbol</th><th>side</th><th>conf</th><th>acted</th></tr>
+          {% for s in signals.signals %}
+            <tr><td>{{ s.ts }}</td><td>{{ s.symbol }}</td><td>{{ s.side }}</td>
+                <td>{{ '%.3f'|format(s.confidence) }}</td><td>{{ 'yes' if s.acted_on else 'no' }}</td></tr>
+          {% endfor %}
+        </table>
+      {% else %}
+        <div class="muted">No signals stored yet.</div>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>Recent decisions &amp; rejection reasons</h2>
+      {% if decisions.decisions %}
+        <table>
+          <tr><th>id</th><th>symbol</th><th>side</th><th>verdict</th><th>reason code</th><th>failed check</th></tr>
+          {% for d in decisions.decisions %}
+            <tr>
+              <td>{{ d.id }}</td><td>{{ d.symbol }}</td><td>{{ d.side }}</td>
+              <td>{{ 'approved' if d.approved else 'rejected' }}</td>
+              <td>{{ d.reason_code }}</td>
+              <td>{{ (d.failed_checks[0].detail if d.failed_checks else '—') }}</td>
+            </tr>
+          {% endfor %}
+        </table>
+      {% else %}
+        <div class="muted">No decisions stored yet.</div>
+      {% endif %}
+      <div class="muted" style="margin-top:8px">Rejections by reason: {{ risk.rejections_by_reason or {} }}</div>
+    </section>
+
+    <section>
+      <h2>Backtests</h2>
+      {% if backtests.results %}
+        <table>
+          <tr><th>symbol</th><th>label</th><th>return %</th><th>max DD %</th><th>trades</th><th>fees</th><th>final equity</th></tr>
+          {% for b in backtests.results %}
+            <tr>
+              <td>{{ b.symbol }}</td><td>{{ b.label }}</td>
+              <td class="{{ 'neg' if b.total_return_pct < 0 else 'pos' }}">{{ b.total_return_pct }}</td>
+              <td>{{ b.max_drawdown_pct }}</td><td>{{ b.trade_count }}</td>
+              <td>{{ '%.2f'|format(b.fees_paid) }}</td><td>{{ '%.2f'|format(b.final_equity) }}</td>
+            </tr>
+          {% endfor %}
+        </table>
+      {% else %}
+        <div class="muted">No backtest results stored yet.</div>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>Runs</h2>
+      {% if runs.runs %}
+        <table>
+          <tr><th>run id</th><th>kind</th><th>started</th><th>ended</th><th>note</th></tr>
+          {% for r in runs.runs %}
+            <tr><td>{{ r.run_id }}</td><td>{{ r.kind }}</td><td>{{ r.started_at }}</td>
+                <td>{{ r.ended_at or '—' }}</td><td>{{ r.note or '' }}</td></tr>
+          {% endfor %}
+        </table>
+      {% else %}
+        <div class="muted">No runs recorded yet.</div>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>Explanations (machine-generated commentary)</h2>
+      <div class="kv"><span>backend</span><span>{{ llm.name or 'null' }}</span></div>
+      <div class="kv"><span>model</span><span>{{ llm.model or '—' }}</span></div>
+      <div class="kv"><span>model reachable</span><span>{{ 'yes' if llm.available else 'no / unused' }}</span></div>
+      <div class="kv"><span>gates trades</span><span>no</span></div>
+      {% if not llm.available %}
+        <div class="banner warn" style="margin-top:8px">Explanation unavailable — the model is not reachable or not configured. Every trading decision above is unaffected.</div>
+      {% endif %}
+      <div class="disc">{{ disclaimer }}</div>
+      <div class="muted" style="margin-top:8px">Text is generated only for decisions that already exist, on request:
+        <a href="/api/explanations?explain=true&amp;limit=1">/api/explanations?explain=true</a></div>
+    </section>
+
+    <section>
+      <h2>Alerts</h2>
+      <div class="kv"><span>telegram enabled</span><span>{{ 'yes' if alerts.enabled else 'no' }}</span></div>
+      <div class="kv"><span>configured</span><span>{{ 'yes' if alerts.configured else 'no' }}</span></div>
+      <div class="kv"><span>sent / failed / skipped</span><span>{{ alerts.sent }} / {{ alerts.failed }} / {{ alerts.skipped }}</span></div>
+      <div class="muted" style="margin-top:6px">Token is read from the environment only, never displayed, never logged.</div>
+    </section>
+
+    <section style="grid-column: 1 / -1;">
+      <h2>Structured log tail ({{ logs.lines }} lines)</h2>
+      {% if logs.exists %}
+        <pre>{% for e in logs.entries %}{{ e }}
+{% endfor %}</pre>
+      {% else %}
+        <div class="muted">No log file at {{ logs.path or 'n/a' }}.</div>
+      {% endif %}
+    </section>
+
+    <section style="grid-column: 1 / -1;">
+      <h2>Read-only API</h2>
+      <div class="muted">
+        /health · /api/meta · /api/signals · /api/decisions · /api/positions · /api/fills ·
+        /api/equity · /api/pnl · /api/risk · /api/backtests · /api/runs · /api/logs ·
+        /api/overview · /api/llm · /api/explanations · /api/alerts
+      </div>
+      <div class="disc">{{ read_only_message }} Every other HTTP method is refused with 405.</div>
+    </section>
+  </div>
+
+  <footer>
+    Sentinel Trading Systems · paper trading only · no live order path, no wallet, no private keys ·
+    controls (kill switch, cycles, backtests) live in the CLI, not here.
+  </footer>
+</body>
+</html>

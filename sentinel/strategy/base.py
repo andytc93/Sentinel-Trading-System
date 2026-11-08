@@ -1,0 +1,108 @@
+"""Strategy interface: deterministic signal generation from a market context."""
+
+from __future__ import annotations
+
+import math
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+import pandas as pd
+
+from ..errors import ReasoningError
+
+
+class Side(str, Enum):
+    """Order sides supported in paper spot trading.
+
+    Short selling is intentionally absent: this build has no leverage and no
+    margin, and ``MAX_SHORTS`` in the risk gate only ever sees LONG/FLAT.
+    """
+
+    LONG = "LONG"
+    FLAT = "FLAT"
+
+
+@dataclass(frozen=True)
+class Signal:
+    """A trading intention. Never an order, and never authoritative on its own."""
+
+    symbol: str
+    side: Side
+    confidence: float
+    entry_reference: float
+    stop: float | None
+    take_profit: float | None
+    indicators: dict[str, float]
+    rationale: str
+    timestamp: datetime
+    strategy: str
+    bar_time: datetime | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "side": self.side.value,
+            "confidence": round(self.confidence, 6),
+            "entry_reference": self.entry_reference,
+            "stop": self.stop,
+            "take_profit": self.take_profit,
+            "indicators": {k: (None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 8)) for k, v in self.indicators.items()},
+            "rationale": self.rationale,
+            "timestamp": self.timestamp.isoformat(),
+            "bar_time": self.bar_time.isoformat() if self.bar_time else None,
+            "strategy": self.strategy,
+        }
+
+
+@dataclass
+class StrategyContext:
+    """Everything a strategy may look at. Note what is missing: no equity, no
+    positions, no risk limits. Sizing and gating are not the strategy's job."""
+
+    symbol: str
+    frame: pd.DataFrame
+    index: int
+    position_qty: float = 0.0
+    now: datetime | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def row(self) -> pd.Series:
+        return self.frame.iloc[self.index]
+
+    def value(self, column: str) -> float:
+        try:
+            raw = self.row[column]
+        except KeyError as exc:
+            raise ReasoningError(f"strategy needs column {column!r}; got {list(self.frame.columns)}") from exc
+        return float(raw)
+
+
+class Strategy(ABC):
+    """Deterministic signal generator."""
+
+    name: str = "abstract"
+
+    @abstractmethod
+    def generate_signal(self, context: StrategyContext) -> Signal:
+        """Return a signal for the bar at ``context.index``."""
+
+    # ------------------------------------------------------------------ hooks
+    @staticmethod
+    def prepare(frame: pd.DataFrame, granularity_seconds: int = 3600) -> pd.DataFrame:
+        """Return a frame augmented with the indicator columns the strategy uses.
+
+        Must remain causal: only backward-looking windows.
+        """
+        return frame.copy()
+
+    @property
+    @abstractmethod
+    def warmup_bars(self) -> int:
+        """Bars that must elapse before the strategy can be evaluated."""
+
+    def to_config(self) -> dict[str, Any]:
+        return {"name": self.name}

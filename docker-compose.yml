@@ -1,0 +1,71 @@
+# Sentinel Trading Systems — its own compose project, its own volume, its own ports.
+#
+# Deliberately isolated from anything already on this machine:
+#   * compose project name is `sentinel` (containers `sentinel-app`, `sentinel-db`)
+#   * the database volume is the NEW named volume `sentinel_pgdata`
+#   * Postgres is published on host port 5433, not 5432, so it cannot collide
+#     with an existing ai-workforce/n8n Postgres
+#   * no `external:` networks or volumes, and no reuse of another project's
+#     services, containers or data
+#   * the dashboard listens on 8010 (not 8080/8090/3000/5678)
+#
+# PAPER TRADING ONLY: there is no live order path in this image.
+name: sentinel
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: sentinel-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sentinel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-sentinel}
+    volumes:
+      - sentinel_pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"   # host 5433 on purpose: leave 5432 to the owner's stack
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sentinel} -d ${POSTGRES_DB:-sentinel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sentinel-trading:local
+    container_name: sentinel-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Paper mode is enforced in code; there is no variable that changes it.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sentinel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-sentinel}
+      SENTINEL_CONFIG_DIR: /app/config
+      SENTINEL_LOG_LEVEL: ${SENTINEL_LOG_LEVEL:-INFO}
+      SENTINEL_WEB_HOST: 0.0.0.0
+      SENTINEL_WEB_PORT: "8010"
+      # Explain-only local model (optional; the dashboard degrades without it).
+      SENTINEL_LLM_BACKEND: ${SENTINEL_LLM_BACKEND:-null}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-nemotron-trench:latest}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-8}
+      # Alerts are off unless explicitly enabled here.
+      TELEGRAM_ALERTS_ENABLED: ${TELEGRAM_ALERTS_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    ports:
+      - "127.0.0.1:8010:8010"
+    volumes:
+      - sentinel_logs:/app/logs      # JSON logs; never the owner's existing volumes
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach Ollama on the host (WSL2/Docker Desktop)
+
+volumes:
+  sentinel_pgdata:
+    name: sentinel_pgdata
+  sentinel_logs:
+    name: sentinel_logs
