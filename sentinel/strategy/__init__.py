@@ -1,9 +1,15 @@
-"""Strategy implementations."""
-
 from .base import Side, Signal, Strategy, StrategyContext
+from .buy_and_hold import BuyAndHoldStrategy, benchmark_risk_config
+from .donchian import DonchianBreakoutStrategy
+from .mean_reversion import MeanReversionStrategy
 from .trend_momentum import TrendMomentumStrategy
 
-AVAILABLE_STRATEGIES = {"trend_momentum": TrendMomentumStrategy}
+AVAILABLE_STRATEGIES = {
+    "trend_momentum": TrendMomentumStrategy,
+    "donchian_breakout": DonchianBreakoutStrategy,
+    "mean_reversion": MeanReversionStrategy,
+    "buy_and_hold": BuyAndHoldStrategy,
+}
 
 
 def build_strategy(config: dict) -> Strategy:
@@ -20,6 +26,10 @@ __all__ = [
     "Strategy",
     "StrategyContext",
     "TrendMomentumStrategy",
+    "DonchianBreakoutStrategy",
+    "MeanReversionStrategy",
+    "BuyAndHoldStrategy",
+    "benchmark_risk_config",
     "AVAILABLE_STRATEGIES",
     "build_strategy",
 ]

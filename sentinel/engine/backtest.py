@@ -133,9 +133,40 @@ class Backtester:
         self._active_stop: dict[str, float] = {}
 
     # ------------------------------------------------------------------- run
-    def run(self, ohlcv: OHLCV, symbol: str | None = None) -> BacktestResult:
+    def run(
+        self,
+        ohlcv: OHLCV,
+        symbol: str | None = None,
+        split_index: int | None = None,
+    ) -> BacktestResult:
+        """Backtest ``ohlcv``.
+
+        ``split_index`` lets a caller place the in/out boundary explicitly (the
+        walk-forward harness does). It is an index into **the candle list you
+        passed in**, i.e. relative to ``ohlcv`` — *not* an index into the frame
+        this method walks after indicator warm-up rows are dropped. Those are
+        two different coordinate spaces, and mixing them is a real defect: it
+        once made each variant score a different, shorter out-of-sample window
+        (its own warm-up long). To make that impossible, the boundary is
+        resolved to a **timestamp** before any row is dropped and re-anchored on
+        the prepared frame afterwards, so the out-of-sample window always starts
+        at the bar the caller declared and is exactly as long as declared.
+        """
         symbol = symbol or ohlcv.symbol
+        # One strategy instance is reused across a sweep; per-run state
+        # (cooldowns, holding clocks) must not leak from the previous run.
+        reset = getattr(self.strategy, "reset", None)
+        if callable(reset):
+            reset()
         frame = ohlcv.to_frame()
+        requested_split_time: datetime | None = None
+        if split_index is not None:
+            if not 0 <= int(split_index) < len(frame):
+                raise ValueError(
+                    f"split_index {split_index} is outside the candle list (0..{len(frame) - 1}); "
+                    "it is relative to the series passed in, not to the post-warm-up frame"
+                )
+            requested_split_time = to_utc(frame.index[int(split_index)].to_pydatetime())
         if hasattr(self.strategy, "prepare_with_params"):
             frame = self.strategy.prepare_with_params(frame, ohlcv.granularity)  # type: ignore[attr-defined]
         else:
@@ -143,7 +174,16 @@ class Backtester:
         # Indicator warm-up is only meaningful for strategies that *have*
         # indicators. A benchmark such as buy-and-hold adds no columns and must
         # not be silently trimmed (or crashed) by an indicator-shaped rule.
-        indicator_columns = [c for c in ("ema_fast", "ema_slow", "rsi", "atr") if c in frame.columns]
+        #
+        # The subset comes from the strategy's own ``required_columns`` so each
+        # variant is trimmed by *its* warm-up. The ``is None`` test is
+        # deliberate: ``required or fallback`` would replace an empty tuple —
+        # a real value meaning "no warm-up" — with the fallback and quietly
+        # truncate every benchmark.
+        required = getattr(self.strategy, "required_columns", None)
+        if required is None:
+            required = ("ema_fast", "ema_slow", "rsi", "atr")
+        indicator_columns = [c for c in required if c in frame.columns]
         if indicator_columns:
             frame = frame.dropna(subset=indicator_columns)
         if len(frame) < 30:
@@ -151,7 +191,19 @@ class Backtester:
 
         warmup = max(getattr(self.strategy, "warmup_bars", 30), 5)
         start = min(warmup, max(len(frame) - 2, 1))
-        split_index = time_split_index(len(frame), self.split_fraction)
+        if requested_split_time is not None:
+            # Re-anchor the declared boundary on the *prepared* frame: the first
+            # bar at or after the declared timestamp. Warm-up rows were dropped,
+            # so a raw offset would land somewhere else entirely.
+            position = int(frame.index.searchsorted(requested_split_time, side="left"))
+            if position < 1 or position >= len(frame):
+                raise ValueError(
+                    f"declared split at {requested_split_time.isoformat()} falls outside the "
+                    f"evaluable frame ({len(frame)} bars, {frame.index[0]} .. {frame.index[-1]})"
+                )
+            split_index = position
+        else:
+            split_index = time_split_index(len(frame), self.split_fraction)
         split_time = to_utc(frame.index[split_index].to_pydatetime())
 
         portfolio = Portfolio(cash=self.config.initial_equity, starting_equity=self.config.initial_equity)
@@ -189,7 +241,7 @@ class Backtester:
                 )
                 if fill is not None:
                     trade = portfolio.apply_fill(fill, note="stop-loss")
-                    trade_events.append({**trade.as_dict(), "fill_price": fill.price, "kind": "stop", "equity": portfolio.cash})
+                    trade_events.append({**trade.as_dict(), "fill_price": fill.price, "slippage_cost": fill.slippage_cost, "kind": "stop", "equity": portfolio.cash})
                     self._active_stop.pop(symbol, None)
                     held = 0.0
                     marks[symbol] = close
@@ -249,7 +301,7 @@ class Backtester:
                     )
                     trade = portfolio.apply_fill(fill, note="signal")
                     recent.append(RecentOrder(symbol=symbol, side=intent.side, ts=bar_time, client_order_id=intent.client_order_id))
-                    trade_events.append({**trade.as_dict(), "kind": "signal", "equity": portfolio.cash})
+                    trade_events.append({**trade.as_dict(), "fill_price": fill.price, "slippage_cost": fill.slippage_cost, "kind": "signal", "equity": portfolio.cash})
                     if side == "BUY":
                         self._active_stop[symbol] = signal.stop
                     else:

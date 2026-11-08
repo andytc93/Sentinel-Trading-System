@@ -31,6 +31,7 @@ from typing import Any
 
 import pandas as pd
 
+from ..errors import ReasoningError
 from ..risk import RiskConfig
 from .base import Side, Signal, Strategy, StrategyContext
 
@@ -77,6 +78,26 @@ class BuyAndHoldStrategy(Strategy):
     def warmup_bars(self) -> int:
         """No indicators are needed: the very first bar is tradeable."""
         return 1
+
+    @property
+    def required_columns(self) -> tuple[str, ...]:
+        """Empty on purpose: no indicator column can trim a benchmark.
+
+        The engine must treat this as a real value, not as "unset" — an
+        ``or``-style default would replace it with the reference strategy's
+        indicator list and silently trim (or crash) the benchmark.
+        """
+        return ()
+
+    @classmethod
+    def from_config(cls, config: dict[str, Any]) -> "BuyAndHoldStrategy":
+        params = dict(config.get("strategy", config))
+        params.pop("name", None)
+        allowed = {"confidence"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise ReasoningError(f"unknown strategy parameters: {sorted(unknown)}")
+        return cls(**params)
 
     @staticmethod
     def prepare(frame: pd.DataFrame, granularity_seconds: int = 3600) -> pd.DataFrame:

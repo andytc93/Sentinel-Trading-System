@@ -104,6 +104,32 @@ class Strategy(ABC):
         """Return a signal for the bar at ``context.index``."""
 
     # ------------------------------------------------------------------ hooks
+    def reset(self) -> None:
+        """Clear any per-run state. Called once at the start of every backtest.
+
+        Stateless strategies do nothing here. Stateful ones (cooldowns, holding
+        clocks) **must** implement it: one strategy instance is reused across
+        many backtests in a sweep, and a cooldown carried over from a previous
+        run would make the next result depend on run order rather than on data.
+        """
+        return None
+
+    @property
+    def required_columns(self) -> tuple[str, ...]:
+        """Indicator columns that must be non-NaN before a bar can be evaluated.
+
+        The engine drops warm-up rows using *this* tuple, so every strategy's
+        out-of-sample window starts after its own warm-up and not after the
+        reference strategy's. The default is the reference strategy's set, which
+        keeps its behaviour unchanged; a strategy with no indicators (buy-and-
+        hold) returns ``()`` and keeps every bar.
+
+        Callers must treat ``()`` as a real value — an ``or``-style default
+        silently replaces it with the fallback and trims a benchmark that needs
+        no warm-up at all.
+        """
+        return ("ema_fast", "ema_slow", "rsi", "atr")
+
     @staticmethod
     def prepare(frame: pd.DataFrame, granularity_seconds: int = 3600) -> pd.DataFrame:
         """Return a frame augmented with the indicator columns the strategy uses.
