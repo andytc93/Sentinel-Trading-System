@@ -25,11 +25,20 @@ Usage (one granularity per invocation; coverage.json is merged, not replaced)::
 
 A compact gzip CSV copy of every series is written to ``--archive-dir`` so a
 container reset costs a copy, not a refetch.
+
+``--from-archive`` restores a series from that gzip CSV instead of the network.
+It takes the same path as a fetch from the CSV onwards: the same validation, the
+same ``Repository.upsert_candles``, the same coverage measured from the database
+— so the restored series is byte-for-byte the bars the archive holds and cannot
+drift from the run that wrote it::
+
+    python scripts/fetch_research_candles.py --from-archive --granularity 86400
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import gzip
 import json
 import sys
@@ -41,6 +50,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from sentinel.data.base import Candle, OHLCV, to_utc  # noqa: E402
 from sentinel.data.coinbase import CoinbaseAdapter  # noqa: E402
 from sentinel.data.validation import ValidationConfig, validate_candles  # noqa: E402
 from sentinel.db.repo import build_repository  # noqa: E402
@@ -92,6 +102,78 @@ def archive_series(ohlcv: Any, archive_dir: Path) -> Path:
     return path
 
 
+def archive_path(archive_dir: Path, symbol: str, granularity: int) -> Path:
+    return archive_dir / f"{symbol}_{granularity}.csv.gz"
+
+
+def read_archive(path: Path, symbol: str, granularity: int) -> OHLCV:
+    """Read a gzip CSV written by :func:`archive_series` back into an ``OHLCV``.
+
+    The floats are written with ``repr`` and parsed with ``float``, so a round
+    trip is exact: the restored bars are the archived bars, not a re-rounded
+    approximation of them.
+    """
+    if not path.exists():
+        raise SentinelError(f"no archived series at {path}")
+    candles: list[Candle] = []
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            candles.append(
+                Candle(
+                    time=to_utc(row["time"]),
+                    open=float(row["open"]),
+                    high=float(row["high"]),
+                    low=float(row["low"]),
+                    close=float(row["close"]),
+                    volume=float(row["volume"]),
+                )
+            )
+    return OHLCV(symbol=symbol, granularity=granularity, candles=candles, source="archive")
+
+
+def ingest(
+    repo: Any,
+    ohlcv: OHLCV,
+    granularity: int,
+    start: datetime | None,
+    archive_dir: Path,
+    do_archive: bool,
+) -> dict[str, Any]:
+    """Validate, store and measure one series — the single path both sources take."""
+    report = validate_candles(ohlcv, HISTORICAL_VALIDATION)
+    inserted = repo.upsert_candles(ohlcv)
+    stored = repo.load_candles(ohlcv.symbol, granularity)
+    first, last = stored.first, stored.last
+    count = len(stored)
+    expected = expected_bars(first.time, last.time, granularity) if first and last else 0
+    entry: dict[str, Any] = {
+        "status": "ok",
+        "symbol": ohlcv.symbol,
+        "granularity": granularity,
+        "requested_start": start.isoformat() if start else None,
+        "fetched": len(ohlcv),
+        "inserted": inserted,
+        "stored_count": count,
+        "first": first.time.astimezone(timezone.utc).isoformat() if first else None,
+        "last": last.time.astimezone(timezone.utc).isoformat() if last else None,
+        "expected_bars": expected,
+        "missing_bars": max(expected - count, 0),
+        "suspicious_bars": report.details.get("suspicious_count"),
+        "first_close": first.close if first else None,
+        "last_close": last.close if last else None,
+        "archived_to": None,
+    }
+    if do_archive:
+        path = archive_series(stored, archive_dir)
+        entry["archived_to"] = str(path)
+        entry["archive_bytes"] = path.stat().st_size
+    print(
+        f"[OK] {ohlcv.symbol}:{granularity}: fetched={len(ohlcv)} inserted={inserted} stored={count} "
+        f"first={entry['first']} last={entry['last']} missing={entry['missing_bars']}"
+    )
+    return entry
+
+
 def merge_coverage(out_path: Path, entries: dict[str, Any]) -> dict[str, Any]:
     existing: dict[str, Any] = {}
     if out_path.exists():
@@ -119,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=DEFAULT_OUT)
     parser.add_argument("--archive-dir", default=DEFAULT_ARCHIVE)
     parser.add_argument("--no-archive", action="store_true")
+    parser.add_argument(
+        "--from-archive",
+        action="store_true",
+        help="restore the series from --archive-dir instead of fetching (no network)",
+    )
     args = parser.parse_args(argv)
 
     start = parse_start(args.start)
@@ -134,55 +221,48 @@ def main(argv: list[str] | None = None) -> int:
 
     entries: dict[str, Any] = {}
     failures = 0
-    with CoinbaseAdapter() as adapter:
+
+    def record(key: str, ohlcv: OHLCV) -> None:
+        nonlocal failures
+        try:
+            entries[key] = ingest(
+                repo,
+                ohlcv,
+                args.granularity,
+                start,
+                archive_dir,
+                # Restoring from the archive never rewrites it.
+                do_archive=not args.no_archive and not args.from_archive,
+            )
+        except SentinelError as exc:
+            failures += 1
+            entries[key] = {"status": "rejected", "error": str(exc)}
+            print(f"[REJECT] {key}: {exc}", file=sys.stderr)
+
+    if args.from_archive:
         for symbol in args.symbols:
             key = f"{symbol}:{args.granularity}"
+            path = archive_path(archive_dir, symbol, args.granularity)
             try:
-                fetched = adapter.fetch_candles(symbol, args.granularity, start=start, end=end)
-            except SentinelError as exc:
+                restored = read_archive(path, symbol, args.granularity)
+            except (SentinelError, OSError) as exc:
                 failures += 1
                 entries[key] = {"status": "failed", "error": str(exc)}
                 print(f"[FAIL] {key}: {exc}", file=sys.stderr)
                 continue
-            try:
-                report = validate_candles(fetched, HISTORICAL_VALIDATION)
-            except SentinelError as exc:
-                failures += 1
-                entries[key] = {"status": "rejected", "error": str(exc)}
-                print(f"[REJECT] {key}: {exc}", file=sys.stderr)
-                continue
-
-            inserted = repo.upsert_candles(fetched)
-            stored = repo.load_candles(symbol, args.granularity)
-            first, last = stored.first, stored.last
-            count = len(stored)
-            expected = expected_bars(first.time, last.time, args.granularity) if first and last else 0
-            entry = {
-                "status": "ok",
-                "symbol": symbol,
-                "granularity": args.granularity,
-                "requested_start": start.isoformat() if start else None,
-                "fetched": len(fetched),
-                "inserted": inserted,
-                "stored_count": count,
-                "first": first.time.astimezone(timezone.utc).isoformat() if first else None,
-                "last": last.time.astimezone(timezone.utc).isoformat() if last else None,
-                "expected_bars": expected,
-                "missing_bars": max(expected - count, 0),
-                "suspicious_bars": report.details.get("suspicious_count"),
-                "first_close": first.close if first else None,
-                "last_close": last.close if last else None,
-                "archived_to": None,
-            }
-            if not args.no_archive:
-                path = archive_series(stored, archive_dir)
-                entry["archived_to"] = str(path)
-                entry["archive_bytes"] = path.stat().st_size
-            entries[key] = entry
-            print(
-                f"[OK] {key}: fetched={len(fetched)} inserted={inserted} stored={count} "
-                f"first={entry['first']} last={entry['last']} missing={entry['missing_bars']}"
-            )
+            record(key, restored)
+    else:
+        with CoinbaseAdapter() as adapter:
+            for symbol in args.symbols:
+                key = f"{symbol}:{args.granularity}"
+                try:
+                    fetched = adapter.fetch_candles(symbol, args.granularity, start=start, end=end)
+                except SentinelError as exc:
+                    failures += 1
+                    entries[key] = {"status": "failed", "error": str(exc)}
+                    print(f"[FAIL] {key}: {exc}", file=sys.stderr)
+                    continue
+                record(key, fetched)
 
     payload = merge_coverage(out_path, entries)
     payload["database_url"] = args.database_url
