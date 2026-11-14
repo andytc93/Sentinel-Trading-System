@@ -74,7 +74,8 @@ run, which recorded zero). Same bars, same cost model, same split, 10 bps slippa
   rejections** in total (BTC full 54,444, ETH full 54,639, BTC folds 2,720, ETH folds 2,551).
 * **60 of 264 pure-strategy full-series records** finished at or above a 19.5 % drawdown, i.e. their
   return is a **truncated** measurement, not the strategy's natural loss. Affected candidates:
-  `tm_default` (**2,328 BTC / 1,968 ETH rejections** — the same counts the A2 rebuild measured),
+  `tm_default` (**8,841 BTC / 9,184 ETH rejections**, summed across the three fee levels and the
+  fold runs; A2's earlier 40 bps-only counts of 2,328 / 1,968 are the subset of this),
   `tm_fast`, `tm_slow`, `tm_default_legacy_hold`, the `mr_*` `_r0` variants, and
   `dc_e72/e96_*_cd0/cd12` .
 * **What is affected:** every `worst` column in this report (≈ −20.0 to −20.6 % is the shutdown floor,
