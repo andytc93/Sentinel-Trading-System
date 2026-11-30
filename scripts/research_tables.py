@@ -52,7 +52,27 @@ def distribution(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def gate_table(dump: dict[str, Any]) -> None:
+def dump_frequency(dump: dict[str, Any]) -> int | None:
+    """Bar granularity in seconds, read from the dump's coverage (None if unknown)."""
+    values = {
+        int(c["granularity"]) for c in dump["meta"].get("coverage", {}).values()
+        if c.get("granularity") is not None
+    }
+    return values.pop() if len(values) == 1 else None
+
+
+def _frequency_label(granularity: int | None) -> str:
+    return {86400: "daily", 3600: "hourly", 900: "15m", 60: "1m"}.get(granularity or -1, f"{granularity}s")
+
+
+def gate_table(dump: dict[str, Any], frequency: int | None = None) -> None:
+    """Compare against the published DAILY table — only meaningful for a daily dump."""
+    if frequency is None:
+        frequency = dump_frequency(dump)
+    if frequency != 86400:
+        print(f"=== GATE: skipped — this dump is {_frequency_label(frequency)}, not daily; "
+              f"the published table it would compare against is the 3,223-bar daily 40 bps run ===\n")
+        return
     rows = _full_records(dump, exclude={"bh_full"})
     print("=== GATE: published daily 40 bps table vs this rebuild (45 variants, bh_full excluded) ===")
     print(f"{'symbol':<9}{'source':<10}{'n':>4}{'median':>10}{'best':>10}{'worst':>10}{'>0':>5}  best_candidate")
@@ -68,10 +88,11 @@ def gate_table(dump: dict[str, Any]) -> None:
     print()
 
 
-def sweep_table(dump: dict[str, Any]) -> None:
+def sweep_table(dump: dict[str, Any], frequency: int | None = None) -> None:
     rows = _full_records(dump, exclude={"bh_full"})
     fees = sorted({float(r["fee_bps"]) for r in rows})
-    print("=== daily cost sweep: full-series net return % (45 strategy/benchmark variants) ===")
+    label = "daily" if frequency is None else _frequency_label(frequency)
+    print(f"=== {label} cost sweep: full-series net return % (45 strategy/benchmark variants) ===")
     print(f"{'symbol':<9}{'fee':>5}{'n':>4}{'median':>10}{'mean':>10}{'best':>10}{'worst':>10}{'>0':>5}  best_candidate")
     for symbol in sorted({r["symbol"] for r in rows}):
         for fee in fees:
@@ -192,8 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     for symbol, coverage in meta.get("coverage", {}).items():
         print(f"  {symbol}: {coverage['bars']} bars {coverage['first']} .. {coverage['last']}")
     print()
-    gate_table(dump)
-    sweep_table(dump)
+    frequency = dump_frequency(dump)
+    gate_table(dump, frequency)
+    sweep_table(dump, frequency)
     break_even_table(dump)
     benchmark_table(dump)
     head_to_head(dump)
