@@ -1,0 +1,84 @@
+dump: /home/team/shared/sentinel-data/research/hourly_full.json
+candidates=46 records=644 errors=0 fee_levels=[40.0, 60.0, 80.0] slippage=10.0bps folds=4x1440 bars (prep 2000)
+  BTC-USD: 18443 bars 2024-10-01T00:00:00+00:00 .. 2026-11-08T20:00:00+00:00
+  ETH-USD: 18443 bars 2024-10-01T00:00:00+00:00 .. 2026-11-08T20:00:00+00:00
+
+=== GATE: skipped — this dump is hourly, not daily; the published table it would compare against is the 3,223-bar daily 40 bps run ===
+
+=== hourly cost sweep: full-series net return % (45 strategy/benchmark variants) ===
+symbol     fee   n    median      mean      best     worst   >0  best_candidate
+BTC-USD     40  45    -7.513    -8.180     1.822   -20.098    1  bh_capped
+BTC-USD     60  45   -10.517   -10.364     1.802   -20.122    1  bh_capped
+BTC-USD     80  45   -13.305   -12.062     1.782   -20.576    1  bh_capped
+ETH-USD     40  45    -3.997    -7.326     0.538   -20.175    4  dc_e168_x72_cd48_s3.5_r200
+ETH-USD     60  45    -7.122    -9.258     0.000   -20.445    0  mr_p192_k2.5_r200_v1.5
+ETH-USD     80  45   -10.143   -10.760     0.000   -20.418    0  mr_p192_k2.5_r200_v1.5
+
+=== break-even fee (gross P&L / traded notional, bps) at each fee level ===
+symbol     fee   n    median      best  >fee  best_candidate
+BTC-USD     40  45       4.1    1870.2     3  bh_capped
+BTC-USD     60  45       6.4    1870.2     1  bh_capped
+BTC-USD     80  45       7.1    1870.2     1  bh_capped
+ETH-USD     40  45       2.9      56.3     4  dc_e168_x72_cd48_s3.5_r200
+ETH-USD     60  45       1.2      56.5     0  dc_e168_x72_cd48_s3.5_r200
+ETH-USD     80  45       2.7      56.6     0  dc_e168_x72_cd48_s3.5_r200
+
+=== buy-and-hold, same bars / same cost model / same split ===
+symbol     feevariant         full%   maxDD%     oos%  exposure%  return/unit
+BTC-USD     40bh_capped       1.822     9.71    1.146      13.29         13.7
+BTC-USD     40bh_full        18.130    53.85   10.765     100.00         18.1
+BTC-USD     60bh_capped       1.802     9.71    1.146      13.29         13.6
+BTC-USD     60bh_full        17.895    53.85   10.765     100.00         17.9
+BTC-USD     80bh_capped       1.782     9.71    1.147      13.29         13.4
+BTC-USD     80bh_full        17.661    53.85   10.765     100.00         17.7
+ETH-USD     40bh_capped      -1.622    11.90    0.625      10.24        -15.8
+ETH-USD     40bh_full       -16.138    69.15    7.812     100.00        -16.1
+ETH-USD     60bh_capped      -1.642    11.90    0.625      10.25        -16.0
+ETH-USD     60bh_full       -16.305    69.15    7.812     100.00        -16.3
+ETH-USD     80bh_capped      -1.662    11.90    0.625      10.25        -16.2
+ETH-USD     80bh_full       -16.471    69.15    7.812     100.00        -16.5
+
+=== best strategy vs full buy-and-hold (absolute return and per unit of deployed capital) ===
+symbol     feebest_variant                     ret%     dd%  ret/deployed%   bh_ret%  bh_dd%   bh_ret/deployed%
+BTC-USD     40mr_p192_k1.5_r200_v0            0.000    0.00            0.0    18.130   53.85               18.1
+BTC-USD     60mr_p192_k1.5_r200_v0            0.000    0.00            0.0    17.895   53.85               17.9
+BTC-USD     80mr_p192_k1.5_r200_v0            0.000    0.00            0.0    17.661   53.85               17.7
+ETH-USD     40dc_e168_x72_cd48_s3.5_r200      0.538    5.20           19.2   -16.138   69.15              -16.1
+ETH-USD     60mr_p192_k1.5_r200_v0            0.000    0.00            0.0   -16.305   69.15              -16.3
+ETH-USD     80mr_p192_k1.5_r200_v0            0.000    0.00            0.0   -16.471   69.15              -16.5
+
+=== walk-forward, out-of-sample only (folds run at the base fee level) ===
+symbol     fee   n median_of_means best_mean  folds>0  best_candidate  fold values
+BTC-USD     40  45          -0.458     0.023        2  bh_capped  [-0.413, 1.868, -2.384, 1.02]
+ETH-USD     40  45          -0.621     0.073        2  dc_e168_x72_cd48_s3.5_r0  [-1.669, 1.498, 0.595, -0.133]
+
+=== risk-limit rejections (a shut-down variant measures a truncated strategy) ===
+records with any rejection: 65 / 644
+  dc_e72_x36_cd12_s2_r0        BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 60}
+  dc_e96_x48_cd0_s2_r0         BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 43}
+  dc_e96_x48_cd0_s2_r200       BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 41}
+  mr_p192_k1.5_r0_v0           BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 515}
+  mr_p192_k1.5_r0_v0           ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 632}
+  mr_p192_k1.5_r0_v1.5         BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 515}
+  mr_p192_k1.5_r0_v1.5         ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 1234}
+  mr_p48_k1.5_r0_v0            BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 3105}
+  mr_p48_k1.5_r0_v0            ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 3298}
+  mr_p48_k1.5_r0_v1.5          BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 3105}
+  mr_p48_k1.5_r0_v1.5          ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 3127}
+  mr_p48_k2.5_r0_v0            BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 28}
+  mr_p48_k2.5_r0_v0            ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 52}
+  mr_p48_k2.5_r0_v1.5          BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 28}
+  mr_p48_k2.5_r0_v1.5          ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 90}
+  mr_p96_k1.5_r0_v0            BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 1444}
+  mr_p96_k1.5_r0_v0            ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 1368}
+  mr_p96_k1.5_r0_v1.5          BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 1440}
+  mr_p96_k1.5_r0_v1.5          ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 1538}
+  tm_default                   BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 8841}
+  tm_default                   ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 9184}
+  tm_default_legacy_hold       BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 19595}
+  tm_default_legacy_hold       ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 18765}
+  tm_fast                      BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 11291}
+  tm_fast                      ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 11827}
+  tm_slow                      BTC-USD   {'MAX_DRAWDOWN_EXCEEDED': 7113}
+  tm_slow                      ETH-USD   {'MAX_DRAWDOWN_EXCEEDED': 6075}
+
